@@ -130,8 +130,12 @@ var (
 	signalCLILookPath     = exec.LookPath
 	signalCLIStat         = os.Stat
 	probeSignalCLIVersion = func(ctx context.Context) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, signalCLIExecutable(), "--version")
+		executable := signalCLIExecutable()
 		tmpDir, cleanupTmp, tmpErr := newSignalRunTmpDir()
+		if tmpErr != nil {
+			tmpDir = ""
+		}
+		cmd := exec.CommandContext(ctx, executable, append(signalCLITmpDirArgs(executable, tmpDir), "--version")...)
 		if tmpErr == nil {
 			cmd.Env = signalCLIEnv(os.Environ(), tmpDir)
 			defer cleanupTmp()
@@ -141,9 +145,14 @@ var (
 	}
 
 	runSignalCLI = func(ctx context.Context, configDir string, args ...string) ([]byte, error) {
-		commandArgs := append([]string{"--config", configDir}, args...)
-		cmd := exec.CommandContext(ctx, signalCLIExecutable(), commandArgs...)
+		executable := signalCLIExecutable()
 		tmpDir, cleanupTmp, tmpErr := newSignalRunTmpDir()
+		if tmpErr != nil {
+			tmpDir = ""
+		}
+		commandArgs := append(signalCLITmpDirArgs(executable, tmpDir), "--config", configDir)
+		commandArgs = append(commandArgs, args...)
+		cmd := exec.CommandContext(ctx, executable, commandArgs...)
 		if tmpErr == nil {
 			cmd.Env = signalCLIEnv(os.Environ(), tmpDir)
 			defer cleanupTmp()
@@ -153,8 +162,14 @@ var (
 	}
 
 	startSignalLink = func(ctx context.Context, configDir string) (io.ReadCloser, func() error, error) {
-		cmd := exec.CommandContext(ctx, "script", "-q", "/dev/null", signalCLIExecutable(), "--config", configDir, "link", "-n", "OpenMessage")
+		executable := signalCLIExecutable()
 		tmpDir, cleanupTmp, tmpErr := newSignalRunTmpDir()
+		if tmpErr != nil {
+			tmpDir = ""
+		}
+		commandArgs := append([]string{"-q", "/dev/null", executable}, signalCLITmpDirArgs(executable, tmpDir)...)
+		commandArgs = append(commandArgs, "--config", configDir, "link", "-n", "OpenMessage")
+		cmd := exec.CommandContext(ctx, "script", commandArgs...)
 		if tmpErr == nil {
 			cmd.Env = signalCLIEnv(os.Environ(), tmpDir)
 		}
