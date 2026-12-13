@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -105,7 +106,7 @@ func TestAuthExpiredWithoutRepairIsBlocked(t *testing.T) {
 
 func TestReadyUsesForkRealPingerSignal(t *testing.T) {
 	host := newTestApp(t)
-	fake := &fakeTransport{probeResponse: make(chan *libgm.IncomingRPCMessage, 1)}
+	fake := &fakeTransport{probeResponse: make(chan error, 1)}
 	a := newTestAdapter(t, host, fake)
 	sink := &recordingSink{}
 
@@ -294,7 +295,7 @@ func TestStopWaitsForAdmittedCallback(t *testing.T) {
 
 func TestProbeCompletionCannotConsumeRunTerminalError(t *testing.T) {
 	host := newTestApp(t)
-	fake := &fakeTransport{probeResponse: make(chan *libgm.IncomingRPCMessage)}
+	fake := &fakeTransport{probeResponse: make(chan error)}
 	a := newTestAdapter(t, host, fake)
 	run, err := a.Start(context.Background(), bridge.StartRequest{AccountID: "google-primary", Generation: 1}, nil)
 	if err != nil {
@@ -365,7 +366,7 @@ func TestPhoneUnreachableSurvivesRepeatedLivenessWindowsAndRecovers(t *testing.T
 		t.Fatal("precondition: phone should be recorded as unreachable")
 	}
 
-	// Model three consecutive supervisor liveness windows. NotifyDittoActivity
+	// Model three consecutive supervisor liveness windows. The probe
 	// has no phone response in any window, but the known phone-off state keeps
 	// the healthy generation alive instead of triggering reconnect churn.
 	for window := 1; window <= 3; window++ {
@@ -385,7 +386,7 @@ func TestPhoneUnreachableSurvivesRepeatedLivenessWindowsAndRecovers(t *testing.T
 		}
 	}
 	if got := fake.probeCount(); got != 3 {
-		t.Fatalf("NotifyDittoActivity calls = %d, want 3", got)
+		t.Fatalf("StartProbe calls = %d, want 3", got)
 	}
 
 	// Because the generation and its callback remain installed, the fork's
@@ -837,7 +838,7 @@ type fakeTransport struct {
 	handler       libgm.EventHandler
 	connectErr    error
 	disconnects   int
-	probeResponse chan *libgm.IncomingRPCMessage
+	probeResponse chan error
 	probeErr      error
 	probes        int
 }
@@ -848,7 +849,7 @@ func (f *fakeTransport) SetEventHandler(handler libgm.EventHandler) {
 	f.mu.Unlock()
 }
 
-func (f *fakeTransport) Connect() error { return f.connectErr }
+func (f *fakeTransport) Connect(context.Context) error { return f.connectErr }
 
 func (f *fakeTransport) Disconnect() {
 	f.mu.Lock()
@@ -856,7 +857,7 @@ func (f *fakeTransport) Disconnect() {
 	f.mu.Unlock()
 }
 
-func (f *fakeTransport) NotifyDittoActivity() (<-chan *libgm.IncomingRPCMessage, error) {
+func (f *fakeTransport) StartProbe(context.Context) (<-chan error, error) {
 	f.mu.Lock()
 	f.probes++
 	response, err := f.probeResponse, f.probeErr
@@ -947,4 +948,49 @@ func (s *recordingSink) ephemeralEvents() []bridge.EphemeralEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]bridge.EphemeralEvent(nil), s.ephemeral...)
+}
+
+func TestProbeOutcomesFromThePhonesAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		answer     error
+		wantDetail string
+		wantPrint  string
+	}{
+		{name: "answered", wantDetail: "is_bugle_default"},
+		{name: "silent phone keeps the generation", answer: fmt.Errorf("%w in 35s", libgm.ErrPhoneNotResponding), wantDetail: "phone_not_responding"},
+		{name: "disconnected", answer: libgm.ErrConnectionClosed, wantPrint: "google_probe_response_closed"},
+		{name: "other failure", answer: errors.New("decode failed"), wantPrint: "google_probe_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeTransport{probeResponse: make(chan error, 1)}
+			run, err := newTestAdapter(t, newTestApp(t), fake).Start(context.Background(), bridge.StartRequest{
+				AccountID: "google-primary", Generation: 1,
+			}, &recordingSink{})
+			if err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+			t.Cleanup(func() { stopRun(t, run) })
+			fake.probeResponse <- tc.answer
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			liveness, err := run.Probe(ctx)
+			if tc.wantPrint == "" {
+				if err != nil || liveness.Detail != tc.wantDetail {
+					t.Fatalf("Probe() = %+v, %v; want detail %q", liveness, err, tc.wantDetail)
+				}
+				return
+			}
+			var failure bridge.OpError
+			if !errors.As(err, &failure) || failure.Fingerprint != tc.wantPrint {
+				t.Fatalf("Probe() error = %v, want fingerprint %q", err, tc.wantPrint)
+			}
+		})
+	}
+}
+
+func TestStartProbeReportsARequestThatNeverLeft(t *testing.T) {
+	if _, err := (gmTransport{}).StartProbe(context.Background()); !errors.Is(err, libgm.ErrClientIsNil) {
+		t.Fatalf("StartProbe() error = %v, want ErrClientIsNil", err)
+	}
 }

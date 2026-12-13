@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -68,6 +69,11 @@ func (a *App) sendScheduledMessage(sm *db.ScheduledMessage) {
 	}
 	if err != nil {
 		a.Logger.Warn().Err(err).Str("scheduled_id", sm.ID).Msg("Scheduler: send failed")
+		if errors.Is(err, ErrGoogleSendUnconfirmed) {
+			_ = a.Store.MarkScheduledMessageFailed(sm.ID, err.Error())
+			a.emitConversationsChange()
+			return
+		}
 		a.retryOrFail(sm, err.Error())
 		return
 	}
@@ -163,19 +169,19 @@ func (a *App) sendSMSMedia(conversationID string, data []byte, filename, mime, c
 	if cli == nil {
 		return nil, errors.New(ErrNotConnected)
 	}
-	media, err := cli.GM.UploadMedia(data, filename, mime)
+	media, err := cli.GM.UploadMedia(context.Background(), data, filename, mime)
 	if err != nil {
 		return nil, fmt.Errorf("upload media: %w", err)
 	}
-	conv, err := cli.GM.GetConversation(conversationID)
+	conv, err := cli.GM.GetConversation(context.Background(), conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("get conversation: %w", err)
 	}
 	myParticipantID, simPayload := ExtractSIMAndParticipant(conv)
 	payload := BuildSendMediaPayload(conversationID, media, myParticipantID, simPayload)
-	resp, err := cli.GM.SendMessage(payload)
+	resp, err := cli.GM.SendMessage(context.Background(), payload)
 	if err != nil {
-		return nil, fmt.Errorf("send message: %w", err)
+		return nil, fmt.Errorf("send message: %w", GoogleSendStepError(err))
 	}
 	if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
 		return nil, fmt.Errorf("send failed: %s", resp.GetStatus().String())
@@ -239,15 +245,15 @@ func (a *App) sendSMSText(conversationID, body, replyToID string) (*db.Message, 
 	if cli == nil {
 		return nil, errors.New(ErrNotConnected)
 	}
-	conv, err := cli.GM.GetConversation(conversationID)
+	conv, err := cli.GM.GetConversation(context.Background(), conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("get conversation: %w", err)
 	}
 	myParticipantID, simPayload := ExtractSIMAndParticipant(conv)
 	payload := BuildSendPayload(conversationID, body, replyToID, myParticipantID, simPayload)
-	resp, err := cli.GM.SendMessage(payload)
+	resp, err := cli.GM.SendMessage(context.Background(), payload)
 	if err != nil {
-		return nil, fmt.Errorf("send message: %w", err)
+		return nil, fmt.Errorf("send message: %w", GoogleSendStepError(err))
 	}
 	if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
 		return nil, fmt.Errorf("send failed: %s", resp.GetStatus().String())

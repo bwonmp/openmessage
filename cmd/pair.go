@@ -93,7 +93,7 @@ func runQRPairing(logger zerolog.Logger, cli *client.Client, sessionPath string)
 	}()
 
 	// Start login - shows first QR code
-	qrURL, err := cli.GM.StartLogin()
+	qrURL, err := cli.GM.StartLogin(context.Background())
 	if err != nil {
 		return fmt.Errorf("start login: %w", err)
 	}

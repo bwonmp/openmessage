@@ -1,15 +1,19 @@
 package app
 
 import (
+	"context"
+
 	"fmt"
 	"strings"
+
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 
 	"github.com/maxghenis/openmessage/internal/client"
 	"github.com/maxghenis/openmessage/internal/db"
 )
 
-// ReadCursorMarker advances a remote read cursor. *libgm.Client satisfies it,
-// which is how the Google Messages side is reached.
+// ReadCursorMarker advances a remote read cursor. RemoteReadCursor
+// adapts libgm, which is how the Google Messages side is reached.
 //
 // It exists so the mark-read logic can be shared by the MCP tool (which holds
 // an *App) and the web API (which holds a *db.Store and a *client.Client and
@@ -159,7 +163,13 @@ func RemoteReadCursor(cli *client.Client) ReadCursorMarker {
 	if cli == nil || cli.GM == nil {
 		return nil
 	}
-	return cli.GM
+	return gmReadCursor{cli.GM}
+}
+
+type gmReadCursor struct{ gm *libgm.Client }
+
+func (c gmReadCursor) MarkRead(conversationID, messageID string) error {
+	return c.gm.MarkRead(context.Background(), conversationID, messageID)
 }
 
 // latestIncomingMessageIDScanLimit bounds how far back we look for an incoming

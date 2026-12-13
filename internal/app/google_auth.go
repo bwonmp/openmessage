@@ -1,6 +1,10 @@
 package app
 
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
 
 const googleAuthExpiredStatusMessage = "Google Messages session cookie expired; refreshing and reconnecting..."
 
@@ -15,6 +19,22 @@ func IsGoogleAuthExpiredError(err error) bool {
 		strings.Contains(msg, "session_cookie_invalid") ||
 		strings.Contains(msg, "session cookie expired") ||
 		strings.Contains(msg, "invalid authentication credentials")
+}
+
+// ErrGoogleSendUnconfirmed marks a Google send that may have gone out: libgm
+// gives up on a phone that stays silent, but the phone can still deliver the
+// message later. Sending it again could deliver it twice.
+var ErrGoogleSendUnconfirmed = errors.New("Google Messages did not confirm the send, so it may have gone out; check the thread before sending again")
+
+// GoogleSendStepError classifies an error from the SendMessage request itself.
+// Only an auth rejection proves the message was not accepted; anything else is
+// marked ErrGoogleSendUnconfirmed. Don't use it for the lookup or upload that
+// comes before a send: those failing means nothing was sent.
+func GoogleSendStepError(err error) error {
+	if err == nil || IsGoogleAuthExpiredError(err) || isGoogleAuthInvalid(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrGoogleSendUnconfirmed, err)
 }
 
 // HandleGoogleAuthExpiredError marks Google disconnected for auth-expiry errors

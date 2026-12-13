@@ -28,9 +28,40 @@ import (
 
 type transportClient interface {
 	SetEventHandler(libgm.EventHandler)
-	Connect() error
+	Connect(ctx context.Context) error
 	Disconnect()
-	NotifyDittoActivity() (<-chan *libgm.IncomingRPCMessage, error)
+	// StartProbe asks the phone for a sign of life. It returns an error if
+	// Google's relay did not accept the request; otherwise the channel gets
+	// one value once the phone answers (nil) or the wait for it ends.
+	StartProbe(ctx context.Context) (<-chan error, error)
+}
+
+// gmTransport adapts *libgm.Client. libgm keeps its ditto ping private, so the
+// probe uses IsBugleDefault, the request libgm itself makes on connect.
+type gmTransport struct{ *libgm.Client }
+
+func (t gmTransport) StartProbe(ctx context.Context) (<-chan error, error) {
+	accepted := make(chan struct{})
+	answer := make(chan error, 1)
+	var once sync.Once
+	ctx = libgm.WithRelayAcceptedHook(ctx, func() { once.Do(func() { close(accepted) }) })
+	go func() {
+		_, err := t.IsBugleDefault(ctx)
+		answer <- err
+	}()
+	select {
+	case <-accepted:
+		return answer, nil
+	case err := <-answer:
+		select {
+		case <-accepted:
+			// Both were ready: the relay did accept it, so this is the answer.
+			answer <- err
+			return answer, nil
+		default:
+			return nil, err
+		}
+	}
 }
 
 type clientFactory func() (*client.Client, transportClient, error)
@@ -90,7 +121,7 @@ func (a *Adapter) loadClient() (*client.Client, transportClient, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Google client: %w", err)
 	}
-	return legacy, legacy.GM, nil
+	return legacy, gmTransport{legacy.GM}, nil
 }
 
 func (a *Adapter) Start(
@@ -190,7 +221,7 @@ func (a *Adapter) Start(
 	installed = true
 	a.mu.Unlock()
 
-	if err := transport.Connect(); err != nil {
+	if err := transport.Connect(ctx); err != nil {
 		failure := a.classifyTransportError(err, "connect", "connect_failed")
 		r.applyFailureStatus(failure)
 		r.closeAdmission()
@@ -360,29 +391,46 @@ func (r *run) Probe(ctx context.Context) (bridge.Liveness, error) {
 	if ctx == nil {
 		return bridge.Liveness{}, errors.New("google probe: nil context")
 	}
-	response, err := r.transport.NotifyDittoActivity()
+	// Stop waiting for the phone once this probe has its answer from elsewhere.
+	probeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	response, err := r.transport.StartProbe(probeCtx)
 	if err != nil {
 		failure := r.adapter.classifyTransportError(err, "probe", "google_probe_send_failed")
 		return bridge.Liveness{}, failure
 	}
 	if liveness, activity := r.probeActivity(); liveness.Detail == "phone_not_responding" {
-		// NotifyDittoActivity is answered by the Android phone, not by the
+		// The probe is answered by the Android phone, not by the
 		// Google long-poll service. Once libgm's own pinger has established
 		// that the phone is offline, an absent response is expected and must
 		// not turn a healthy linked-device generation into reconnect churn.
 		return liveness, nil
 	} else {
 		select {
-		case _, ok := <-response:
-			if !ok {
+		case err := <-response:
+			switch {
+			case err == nil:
+				return bridge.Liveness{AliveAt: time.Now(), Detail: "is_bugle_default"}, nil
+			case errors.Is(err, libgm.ErrPhoneNotResponding):
+				// Google's relay accepted the request and the phone stayed
+				// silent. libgm re-pings and reconnects by itself in that
+				// state, so don't restart the generation on top of it.
+				return bridge.Liveness{AliveAt: time.Now(), Detail: "phone_not_responding"}, nil
+			case errors.Is(err, libgm.ErrConnectionClosed):
 				return bridge.Liveness{}, bridge.OpError{
 					Class:       bridge.FailureTransient,
 					Operation:   "probe",
 					Fingerprint: "google_probe_response_closed",
-					Cause:       errors.New("Google liveness response closed"),
+					Cause:       err,
 				}
+			case ctx.Err() != nil:
+				if liveness, _ := r.probeActivity(); liveness.Detail == "phone_not_responding" {
+					return liveness, nil
+				}
+				return bridge.Liveness{}, ctx.Err()
+			default:
+				return bridge.Liveness{}, r.adapter.classifyTransportError(err, "probe", "google_probe_failed")
 			}
-			return bridge.Liveness{AliveAt: time.Now(), Detail: "notify_ditto_activity"}, nil
 		case <-activity:
 			// A pinger or long-poll event racing the probe is direct evidence
 			// that the client machinery is still running. In particular, a

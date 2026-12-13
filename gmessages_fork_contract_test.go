@@ -13,8 +13,8 @@ import (
 const (
 	gmessagesModule            = "go.mau.fi/mautrix-gmessages"
 	gmessagesFork              = "github.com/MaxGhenis/gmessages"
-	minimumGMessagesFork       = "v0.2602.1-0.20260703132304-0e43542dfa0e"
-	minimumGMessagesForkTime   = "20260703132304"
+	minimumGMessagesFork       = "v0.2611.1-0.20261204221859-e9eecc33d04a"
+	minimumGMessagesForkTime   = "20261204221859"
 	gmessagesAuthRetryContract = "libgm/longpoll auth-refresh network retry"
 )
 
