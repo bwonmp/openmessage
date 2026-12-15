@@ -178,7 +178,7 @@ func (d *GoogleDecoder) decodeMessage(
 		direction = "outgoing"
 	}
 	clientRequestID := ""
-	if tmpID := message.GetTmpID(); fromMe && tmpID != "" && tmpID != message.GetMessageID() {
+	if tmpID := message.GetTmpID(); fromMe && tmpID != "" && tmpID != googleMessageID(message) {
 		clientRequestID = tmpID
 	}
 	occurredAt := time.UnixMilli(message.GetTimestamp() / 1000)
@@ -190,8 +190,8 @@ func (d *GoogleDecoder) decodeMessage(
 	events := []bridge.Event{{
 		Kind: bridge.EventMessage,
 		Message: &bridge.MessageEvent{
-			RemoteConversationID: message.GetConversationID(),
-			RemoteMessageID:      message.GetMessageID(),
+			RemoteConversationID: googleMessageConversationID(message),
+			RemoteMessageID:      googleMessageID(message),
 			ClientRequestID:      clientRequestID,
 			Sender:               sender,
 			Direction:            direction,
@@ -273,7 +273,7 @@ func googleConversationEvent(conversation *gmproto.Conversation) bridge.Event {
 	return bridge.Event{
 		Kind: bridge.EventConversation,
 		Conversation: &bridge.ConversationEvent{
-			RemoteConversationID: conversation.GetConversationID(),
+			RemoteConversationID: googleConversationID(conversation),
 			Kind:                 kind,
 			Title:                conversation.GetName(),
 			Participants:         participants,
@@ -290,8 +290,8 @@ func googleReactionEvent(
 	return bridge.Event{
 		Kind: bridge.EventReaction,
 		Reaction: &bridge.ReactionEvent{
-			RemoteConversationID:  message.GetConversationID(),
-			TargetRemoteMessageID: message.GetMessageID(),
+			RemoteConversationID:  googleMessageConversationID(message),
+			TargetRemoteMessageID: googleMessageID(message),
 			Actor:                 actor,
 			Emoji:                 emoji,
 			Action:                action,
@@ -349,4 +349,30 @@ func googleAttachments(media *client.MediaInfo) ([]bridge.Attachment, error) {
 		MIME:      media.MimeType,
 		Size:      media.Size,
 	}}, nil
+}
+
+// The phone can leave a frame's plain IDs empty and send them in
+// SomeKindOfGroupID and AnotherMessageID instead. libgm fills them in on
+// arrival since v0.2611; these do the same for raw frames already stored in
+// v2_inbox by older builds.
+
+func googleConversationID(conversation *gmproto.Conversation) string {
+	if id := conversation.GetConversationID(); id != "" {
+		return id
+	}
+	return conversation.GetSomeKindOfGroupID().GetConversationID()
+}
+
+func googleMessageID(message *gmproto.Message) string {
+	if id := message.GetMessageID(); id != "" {
+		return id
+	}
+	return message.GetAnotherMessageID().GetMessageID()
+}
+
+func googleMessageConversationID(message *gmproto.Message) string {
+	if id := message.GetConversationID(); id != "" {
+		return id
+	}
+	return message.GetSomeKindOfGroupID().GetConversationID()
 }

@@ -291,7 +291,7 @@ func TestRemoteReadCursor(t *testing.T) {
 		{
 			name: "client with valid gm",
 			cli:  &client.Client{GM: &libgm.Client{}},
-			want: &libgm.Client{},
+			want: gmReadCursor{&libgm.Client{}},
 		},
 	}
 
@@ -309,8 +309,8 @@ func TestRemoteReadCursor(t *testing.T) {
 				if got == nil {
 					t.Errorf("RemoteReadCursor() = nil, want non-nil")
 				}
-				if _, ok := got.(*libgm.Client); !ok {
-					t.Errorf("RemoteReadCursor() = %T, want *libgm.Client", got)
+				if _, ok := got.(gmReadCursor); !ok {
+					t.Errorf("RemoteReadCursor() = %T, want gmReadCursor", got)
 				}
 			}
 		})

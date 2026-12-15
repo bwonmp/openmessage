@@ -434,19 +434,26 @@ Without it, a single transient network blip during a scheduled token refresh
 permanently killed the session.
 
 The replacement in `go.mod` pins fork commit
-[`0e43542dfa0e`](https://github.com/MaxGhenis/gmessages/commit/0e43542dfa0e0b97e410f185a5842e8740106099).
-It is upstream `mautrix/gmessages` base
-[`3433cc07d5ea`](https://github.com/mautrix/gmessages/commit/3433cc07d5ea9522309adad3a8c92ed5b08dc11d),
-which contains the auth-refresh retry, plus exactly one carried patch:
-`Add ListConversationsWithCursor for paginated conversation listing`. That
-method is required by OpenMessage's backfill and reconciliation paths.
+[`e9eecc33d04a`](https://github.com/MaxGhenis/gmessages/commit/e9eecc33d04aa652f809bd9e1dcc0213f6bfcbca),
+the same one upstream OpenMessage uses. It is the upstream `mautrix/gmessages`
+release v0.2611.0
+([`3c3a87849d0a`](https://github.com/mautrix/gmessages/commit/3c3a87849d0a1bebc415493927be0314ec7e245b)),
+which contains the auth-refresh retry, plus six carried patches. They make a
+data request fail when the phone answers without data, instead of looking like
+an empty success, and let OpenMessage set how long to wait for the phone
+(`client.RequestTimeout`, 35 s). Paginated conversation listing no longer needs
+a patch: upstream's `ListConversations` takes a cursor.
 
-**Keep the fork rebased on upstream.** The weekly
-`gmessages-fork-drift.yml` workflow records the base and patch set and fails as
-soon as upstream `main` advances. When rebasing, replay the single carried
-patch, verify the auth-refresh retry is still present, and update the fork pin
-and recorded SHAs together. The durable architectural fix (move SMS/RCS onto
-an Android companion) is issue #75.
+**A silent phone now ends a request.** libgm used to wait forever. It now
+returns `libgm.ErrPhoneNotResponding`, but the phone may still deliver the
+message later. Never retry a failed `SendMessage` automatically: see
+`app.GoogleSendStepError`.
+
+**Keep the pin near upstream.** The weekly `gmessages-fork-drift.yml` workflow
+fails when the recorded base or patch set doesn't match the pin, or when the
+pin is `MAX_RELEASES_BEHIND` upstream releases old. It warns before that. To
+upgrade, move the pin in `go.mod` and the recorded contract together. The
+durable architectural fix (move SMS/RCS onto an Android companion) is issue #75.
 
 ### Don't over-reconnect
 

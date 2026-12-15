@@ -72,16 +72,9 @@ func TestWhatsAppMethods(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "PairWhatsAppPhone",
-			fn: func(t *testing.T, app *App) {
-				_, err := app.PairWhatsAppPhone("1234567890")
-				if err == nil {
-					// Should return error or not panic depending on state
-					t.Errorf("PairWhatsAppPhone() error = nil, want error for fake setup")
-				}
-			},
-		},
+		// PairWhatsAppPhone is left out: with a bridge set up it asks WhatsApp's
+		// real servers for a pairing code. TestWhatsAppMethods_InitError covers
+		// its error path.
 		{
 			name: "SendWhatsAppText",
 			fn: func(t *testing.T, app *App) {

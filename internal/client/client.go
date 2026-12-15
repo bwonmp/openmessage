@@ -1,18 +1,59 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+	"go.mau.fi/util/exhttp"
 )
 
 type Client struct {
 	GM     *libgm.Client
 	Logger zerolog.Logger
+}
+
+// RequestTimeout is how long libgm waits for the phone to answer once Google's
+// relay has accepted a request. After that the request fails with
+// libgm.ErrPhoneNotResponding. It stays inside the Google supervisor's 75 s
+// probe timeout (cmd/google_supervisor.go), so a silent phone is reported as
+// such instead of as a dead connection.
+const RequestTimeout = 35 * time.Second
+
+// httpSettings keeps the HTTP timeouts libgm used to hard-code. libgm gives its
+// long-poll client a 30-minute overall timeout instead of GlobalTimeout.
+var httpSettings = exhttp.ClientSettings{
+	GlobalTimeout:         2 * time.Minute,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ResponseHeaderTimeout: 20 * time.Second,
+	IdleConnTimeout:       90 * time.Second,
+}.WithDialTimeout(10 * time.Second)
+
+func newGMClient(authData *libgm.AuthData, pushKeys *libgm.PushKeys, logger zerolog.Logger) *libgm.Client {
+	cli := libgm.NewClient(authData, pushKeys, logger, httpSettings)
+	cli.SetResponseHardTimeout(RequestTimeout)
+	return cli
+}
+
+// DownloadMedia reads a whole attachment into memory. libgm streams it, and
+// reports a truncated or undecryptable body as a read error.
+func DownloadMedia(ctx context.Context, gm *libgm.Client, mediaID string, key []byte) ([]byte, error) {
+	stream, err := gm.DownloadMedia(ctx, mediaID, key)
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(stream)
+	if err != nil {
+		return nil, fmt.Errorf("read media: %w", err)
+	}
+	return data, nil
 }
 
 func NewFromSession(sessionData *SessionData, logger zerolog.Logger) (*Client, error) {
@@ -29,13 +70,13 @@ func NewFromSession(sessionData *SessionData, logger zerolog.Logger) (*Client, e
 		}
 	}
 
-	cli := libgm.NewClient(authData, pushKeys, logger)
+	cli := newGMClient(authData, pushKeys, logger)
 	return &Client{GM: cli, Logger: logger}, nil
 }
 
 func NewForPairing(logger zerolog.Logger) *Client {
 	authData := libgm.NewAuthData()
-	cli := libgm.NewClient(authData, nil, logger)
+	cli := newGMClient(authData, nil, logger)
 	return &Client{GM: cli, Logger: logger}
 }
 

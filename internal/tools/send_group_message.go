@@ -20,7 +20,7 @@ var getOrCreateGoogleGroupConversationV2 = func(a *app.App, phones []string) (*g
 	if cli == nil {
 		return nil, fmt.Errorf(app.ErrNotConnected)
 	}
-	response, err := cli.GM.GetOrCreateConversation(&gmproto.GetOrCreateConversationRequest{
+	response, err := cli.GM.GetOrCreateConversation(context.Background(), &gmproto.GetOrCreateConversationRequest{
 		Numbers: app.NewContactNumbers(phones),
 	})
 	if err != nil {
@@ -90,7 +90,7 @@ func sendGroupMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.To
 			return errorResult(app.ErrNotConnected), nil
 		}
 
-		convResp, err := cli.GM.GetOrCreateConversation(&gmproto.GetOrCreateConversationRequest{
+		convResp, err := cli.GM.GetOrCreateConversation(context.Background(), &gmproto.GetOrCreateConversationRequest{
 			Numbers: app.NewContactNumbers(phones),
 		})
 		if err != nil {
@@ -106,12 +106,12 @@ func sendGroupMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.To
 		}
 
 		payload := app.BuildSendPayload(conv.GetConversationID(), message, "", "", nil)
-		resp, err := cli.GM.SendMessage(payload)
+		resp, err := cli.GM.SendMessage(context.Background(), payload)
 		if err != nil {
 			if !a.HandleGoogleAuthExpiredError(err) {
 				a.RecordGoogleSendError(err)
 			}
-			return errorResult(fmt.Sprintf("failed to send group message: %v", err)), nil
+			return errorResult(fmt.Sprintf("failed to send group message: %v", app.GoogleSendStepError(err))), nil
 		}
 		// Surface a carrier/Google rejection instead of reporting success on a
 		// non-SUCCESS status (matches the 1:1 send path).

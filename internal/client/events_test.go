@@ -229,7 +229,7 @@ func TestHandleRecoveryEvents_TriggerRealtimeGapCallback(t *testing.T) {
 func TestMaybePersistRotatedCookies(t *testing.T) {
 	authData := libgm.NewAuthData()
 	authData.SetCookies(map[string]string{"SID": "initial"})
-	gmClient := libgm.NewClient(authData, nil, zerolog.Nop())
+	gmClient := newGMClient(authData, nil, zerolog.Nop())
 	now := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
 	sessionPath := filepath.Join(t.TempDir(), "session.json")
 	handler := &EventHandler{
@@ -307,7 +307,7 @@ func TestMaybePersistRotatedCookies(t *testing.T) {
 func TestMaybePersistRotatedCookiesRetriesFailedSave(t *testing.T) {
 	authData := libgm.NewAuthData()
 	authData.SetCookies(map[string]string{"SID": "initial"})
-	gmClient := libgm.NewClient(authData, nil, zerolog.Nop())
+	gmClient := newGMClient(authData, nil, zerolog.Nop())
 	now := time.Date(2026, time.July, 22, 12, 0, 0, 0, time.UTC)
 
 	// A regular file where the session's parent directory belongs makes every
